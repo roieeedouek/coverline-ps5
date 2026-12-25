@@ -4,6 +4,11 @@ distributed under those terms: see GPL-3.0.txt. The matching source is in
 Coverline-PS5-<version>-source.zip, published beside this archive.
   https://github.com/ps5-payload-dev/sdk
 
+The ShadowMount app (PPSA97119) also contains startup code and a generated
+libc.prx from ps5-native-app-boilerplate by BlackBearReloaded, licensed under
+the GNU GPL version 3 or later. Its source is in ps5/app/native.
+  https://github.com/mihawk-99/PS5_Vulkan
+
 The framebuffer tiling and console library usage are adapted, with changes,
 from the PS5 port of Simple DirectMedia Layer:
 

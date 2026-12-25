@@ -73,3 +73,11 @@ inline v3 rgb(u32 hex) {
     float r = ((hex >> 16) & 255) / 255.f, g = ((hex >> 8) & 255) / 255.f, b = (hex & 255) / 255.f;
     return {r * r, g * g, b * b};
 }
+
+/**
+ * Zeroed, 64-byte aligned memory taken straight from the system. An installed PS5
+ * app's default C heap is too small for the frame buffers and textures.
+ */
+void *mem_alloc(size_t n);
+void *mem_grow(void *p, size_t n);
+void mem_free(void *p);

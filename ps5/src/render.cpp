@@ -1,6 +1,8 @@
 #include "render.h"
+#include "platform.h"
 #include <immintrin.h>
 #include <pthread.h>
+#include <sys/mman.h>
 #include <time.h>
 
 u32 g_seed = 0x1234567;
@@ -77,26 +79,61 @@ void jobs_run(void (*fn)(void *, int, int), void *arg, int count) {
     pthread_mutex_unlock(&J.lock);
 }
 
-static void *big_alloc(size_t n) {
-    void *p = nullptr;
-    if (posix_memalign(&p, 64, n)) abort();
-    memset(p, 0, n);
-    return p;
+struct MemHead { size_t size, mapped; u8 pad[48]; }; // sits just before each block
+static_assert(sizeof(MemHead) == 64, "keeps blocks aligned");
+static pthread_mutex_t g_mem_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static u8 *map_pages(size_t n) {
+    void *p = mmap(nullptr, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (p == MAP_FAILED) { log_line("out of memory: %zu bytes", n); abort(); }
+    return (u8 *)p;
+}
+void *mem_alloc(size_t n) {
+    constexpr size_t PAGE = 0x4000, CHUNK = 0x100000;
+    static u8 *chunk;
+    static size_t left;
+    const size_t need = ((n + 63) & ~(size_t)63) + sizeof(MemHead);
+    MemHead *h;
+    if (need > CHUNK / 8) {
+        const size_t mapped = (need + PAGE - 1) & ~(PAGE - 1);
+        h = (MemHead *)map_pages(mapped);
+        h->mapped = mapped;
+    } else {
+        // Small blocks are carved off shared chunks and never handed back: they live as long as the game.
+        pthread_mutex_lock(&g_mem_lock);
+        if (left < need) { chunk = map_pages(CHUNK); left = CHUNK; }
+        h = (MemHead *)chunk;
+        chunk += need;
+        left -= need;
+        pthread_mutex_unlock(&g_mem_lock);
+    }
+    h->size = n;
+    return h + 1;
+}
+void mem_free(void *p) {
+    if (!p) return;
+    MemHead *h = (MemHead *)p - 1;
+    if (h->mapped) munmap(h, h->mapped);
+}
+void *mem_grow(void *p, size_t n) {
+    void *q = mem_alloc(n);
+    if (p) { memcpy(q, p, min(n, ((MemHead *)p - 1)->size)); mem_free(p); }
+    return q;
 }
 
 // ---------------------------------------------------------------- resources
 
 Tex *tex_make(int w, int h, const u32 *px) {
-    Tex *t = (Tex *)calloc(1, sizeof(Tex));
+    Tex *t = (Tex *)mem_alloc(sizeof(Tex));
     t->w = w;
     t->h = h;
-    t->mip[0] = (u32 *)big_alloc(w * h * 4);
+    t->mip[0] = (u32 *)mem_alloc(w * h * 4);
     memcpy(t->mip[0], px, w * h * 4);
     t->levels = 1;
     while ((w > 1 || h > 1) && t->levels < 11) {
         const u32 *s = t->mip[t->levels - 1];
         int nw = max(1, w / 2), nh = max(1, h / 2);
-        u32 *d = t->mip[t->levels++] = (u32 *)big_alloc(max(32, nw * nh * 4));
+        u32 *d = t->mip[t->levels++] = (u32 *)mem_alloc(max(32, nw * nh * 4));
         for (int y = 0; y < nh; y++)
             for (int x = 0; x < nw; x++) {
                 int x1 = min(w - 1, x * 2 + 1), y1 = min(h - 1, y * 2 + 1), x0 = min(x1, x * 2), y0 = min(y1, y * 2);
@@ -112,12 +149,12 @@ Tex *tex_make(int w, int h, const u32 *px) {
 }
 
 int Builder::vert(v3 p, v3 n, float a, float b) {
-    if (nv == cv) v = (Vert *)realloc(v, (cv = cv ? cv * 2 : 64) * sizeof(Vert));
+    if (nv == cv) v = (Vert *)mem_grow(v, (cv = cv ? cv * 2 : 64) * sizeof(Vert));
     v[nv] = {p, n, a, b, {0, 0, 0}};
     return nv++;
 }
 void Builder::tri(int a, int b, int c) {
-    if (ni + 3 > ci) idx = (u16 *)realloc(idx, (ci = ci ? ci * 2 : 96) * sizeof(u16));
+    if (ni + 3 > ci) idx = (u16 *)mem_grow(idx, (ci = ci ? ci * 2 : 96) * sizeof(u16));
     idx[ni++] = a;
     idx[ni++] = b;
     idx[ni++] = c;
@@ -138,7 +175,7 @@ void Builder::quad(v3 o, v3 du, v3 dv, v3 n, float u0, float v0, float u1, float
         }
 }
 Mesh *Builder::finish() {
-    Mesh *m = (Mesh *)calloc(1, sizeof(Mesh));
+    Mesh *m = (Mesh *)mem_alloc(sizeof(Mesh));
     m->v = v;
     m->idx = idx;
     m->nv = nv;
@@ -295,14 +332,14 @@ void render_quality(int level) {
 int render_quality() { return F.level; }
 
 void render_init() {
-    F.colour = (u32 *)big_alloc((OUT_W + 16) * (OUT_H + 2) * 4);
-    F.depth = (float *)big_alloc((OUT_W + 16) * (OUT_H + 2) * 4);
-    F.out = (u32 *)big_alloc((OUT_W + 16) * OUT_H * 4);
-    F.shadow = (float *)big_alloc((SHADOW + 8) * (SHADOW + 1) * 4);
-    F.draws = (DrawCmd *)big_alloc(MAX_DRAWS * sizeof(DrawCmd));
-    F.order = (int *)big_alloc(MAX_DRAWS * sizeof(int));
-    F.sprites = (Sprite *)big_alloc(MAX_SPRITES * sizeof(Sprite));
-    F.ui = (UiCmd *)big_alloc(MAX_UI * sizeof(UiCmd));
+    F.colour = (u32 *)mem_alloc((OUT_W + 16) * (OUT_H + 2) * 4);
+    F.depth = (float *)mem_alloc((OUT_W + 16) * (OUT_H + 2) * 4);
+    F.out = (u32 *)mem_alloc((OUT_W + 16) * OUT_H * 4);
+    F.shadow = (float *)mem_alloc((SHADOW + 8) * (SHADOW + 1) * 4);
+    F.draws = (DrawCmd *)mem_alloc(MAX_DRAWS * sizeof(DrawCmd));
+    F.order = (int *)mem_alloc(MAX_DRAWS * sizeof(int));
+    F.sprites = (Sprite *)mem_alloc(MAX_SPRITES * sizeof(Sprite));
+    F.ui = (UiCmd *)mem_alloc(MAX_UI * sizeof(UiCmd));
     render_quality(0);
 }
 
@@ -340,7 +377,7 @@ void sprite(const Sprite &s) { if (F.nsp < MAX_SPRITES) F.sprites[F.nsp++] = s; 
 // ---------------------------------------------------------------- geometry
 
 template <class T> static T *grow(T *&p, int &n, int &cap, int first) {
-    if (n == cap) p = (T *)realloc(p, (cap = cap ? cap * 2 : first) * sizeof(T));
+    if (n == cap) p = (T *)mem_grow(p, (cap = cap ? cap * 2 : first) * sizeof(T));
     return &p[n++];
 }
 static void refer(Refs &r, u32 id) { *grow(r.r, r.n, r.cap, 512) = id; }

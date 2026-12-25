@@ -5,6 +5,7 @@
 #include "render.h"
 #include <immintrin.h>
 #include <stdarg.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 extern "C" {
@@ -73,6 +74,12 @@ static_assert(sizeof(TriggerParam) == 120, "trigger effect layout");
 // ---------------------------------------------------------------- log
 
 static FILE *g_log;
+static char g_data[64];
+const char *data_path(const char *name) {
+    static char path[128];
+    snprintf(path, sizeof path, "%s%s", g_data, name);
+    return path;
+}
 void log_line(const char *format, ...) {
     va_list a, b;
     va_start(a, format);
@@ -320,11 +327,28 @@ static double sys_seconds() { return clock_ms() * 1e-3; }
 static bool host_running() { return true; }
 #endif
 
+/** Picks where settings and the log live, and opens the log. */
+static void open_data() {
+#ifdef PS5_APP
+    // An installed app can't write beside itself. ShadowMount maps /data into its sandbox.
+    static const char *places[] = {"/data/coverline", "/temp0", "/download0"};
+    mkdir(places[0], 0777);
+    for (const char *place : places) {
+        snprintf(g_data, sizeof g_data, "%s/", place);
+        if ((g_log = fopen(data_path("coverline.log"), "w"))) return;
+    }
+#else
+    g_log = fopen("coverline.log", "w"); // beside the game, unless a loader started us elsewhere
+    if (!g_log && (!chdir("/data/homebrew/Coverline") || !chdir("/data"))) g_log = fopen("coverline.log", "w");
+#endif
+}
+#ifdef PS5_APP
+extern "C" void ps5_fp_ieee() { _mm_setcsr(0x1f80); } // called by app_crt.cpp
+#endif
+
 int main() {
     sceSystemServiceHideSplashScreen();
-    // Settings and the log live next to the game. A loader may start us elsewhere.
-    g_log = fopen("coverline.log", "w");
-    if (!g_log && (!chdir("/data/homebrew/Coverline") || !chdir("/data"))) g_log = fopen("coverline.log", "w");
+    open_data();
     log_line("Coverline: Pier 9, version " VERSION);
     if (!video_open()) { log_line("no video, giving up"); return 1; }
 

@@ -157,7 +157,7 @@ static v3 eye_hide(const Stop &s) { return place(s, s.side * 1.75f, 0, HIDE_Y); 
 // ================================================================ settings file
 
 static void save() {
-    if (FILE *f = fopen("coverline.cfg", "w")) {
+    if (FILE *f = fopen(data_path("coverline.cfg"), "w")) {
         fprintf(f, "1 %d %d %d %d %d %d %d\n", G.difficulty, G.trigger, G.rumble, G.speed, G.pedal, G.music, G.best);
         fclose(f);
     }
@@ -167,7 +167,7 @@ static void load() {
     G.trigger = G.rumble = 2;
     G.speed = 1;
     G.music = 1;
-    if (FILE *f = fopen("coverline.cfg", "r")) {
+    if (FILE *f = fopen(data_path("coverline.cfg"), "r")) {
         int v, d, t, r, s, p, m, b;
         if (fscanf(f, "%d %d %d %d %d %d %d %d", &v, &d, &t, &r, &s, &p, &m, &b) == 8 && v == 1) {
             G.difficulty = clamp(d, 0, 2);

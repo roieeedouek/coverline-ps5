@@ -1,16 +1,22 @@
 COVERLINE: PIER 9
 Motion-aimed cover shooter for PS5 homebrew. One or two players.
 
-Beta: tested on a PC against stand-ins for the console's libraries, not yet on
-a real PS5.
+Beta: starts and runs on a real PS5 (firmware 13.60). Full missions and co-op
+have only been tested by bots on a PC.
 
 
 YOU NEED
-  A PS5 that already runs a homebrew loader: websrv, started through elfldr.
+  A jailbroken PS5 running ShadowMountPlus, or the websrv homebrew launcher.
   One DualSense per player.
 
 
-INSTALL
+INSTALL FOR SHADOWMOUNT (home screen)
+  Copy the folder "homebrew/PPSA97119" to /data/homebrew/ on the console, for
+  example by FTP. ShadowMount adds "Coverline: Pier 9" to the home screen.
+  Close the game before updating it.
+
+
+INSTALL FOR WEBSRV
   USB drive:  copy the "homebrew" folder to the root of the drive (exFAT).
   FTP:        copy "homebrew/Coverline" to /data/homebrew/ on the console.
 
@@ -40,5 +46,6 @@ PLAY
 
 
 SOMETHING WRONG?
-  Look for coverline.log beside eboot.elf, or in /data. It lists what the
+  Look for coverline.log in /data/coverline (ShadowMount) or beside eboot.elf
+  (websrv). It lists what the
   console refused. Settings are in coverline.cfg; delete it to reset them.

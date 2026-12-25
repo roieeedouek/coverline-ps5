@@ -35,4 +35,6 @@ void game_init();
 /** One frame: input in, picture queued and rendered, controller output back. */
 void game_frame(float dt, const PadState pads[PLAYERS], PadOutput out[PLAYERS], void (*present)(const u32 *, int, int));
 bool game_wants_exit();
+/** Full path for a file the game may write. Valid until the next call. */
+const char *data_path(const char *name);
 void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));

@@ -11,15 +11,17 @@ There are two versions:
 
 ## PS5 homebrew
 
-Needs a console already running a homebrew loader ([websrv](https://github.com/ps5-payload-dev/websrv) or [elfldr](https://github.com/ps5-payload-dev/elfldr)). It uses only Sony's pad, video, audio and user libraries, and changes nothing on the system.
+Needs a jailbroken console running [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) (home-screen app) or a homebrew loader such as [websrv](https://github.com/ps5-payload-dev/websrv). It uses only Sony's pad, video, audio and user libraries, and changes nothing on the system.
 
-> Not yet run on real hardware. It has been tested on a PC against stand-ins for those libraries. If something misbehaves, `coverline.log` has the console's error codes.
+> Beta. Both versions start and run on a real PS5 (firmware 13.60). Full missions and co-op have only been tested by bots on a PC. If something misbehaves, `coverline.log` has the console's error codes.
 
 **Build** (Linux or WSL, x86-64): `ps5/build.sh`. The first run downloads the toolchain into `ps5/.toolchain`; no root needed.
 
 **Release:** `ps5/build.sh release` writes the game and source zips to `ps5/build/release`. The version is in `ps5/dist/VERSION`.
 
-**Install:** copy the folder `ps5/build/homebrew/Coverline` to `/data/homebrew/` on the console by FTP, or to a `homebrew` folder on a USB drive. Start it from the homebrew launcher, or open `http://<ps5-ip>:8080` on another device.
+**Install for ShadowMount:** `ps5/build.sh install <ps5-ip>` (elfldr on port 9021), or copy the folder `ps5/build/shadowmount/PPSA97119` to `/data/homebrew/`. ShadowMount adds it to the home screen. Close the game before updating it.
+
+**Install for websrv:** copy the folder `ps5/build/homebrew/Coverline` to `/data/homebrew/` on the console by FTP, or to a `homebrew` folder on a USB drive. Start it from the homebrew launcher, or open `http://<ps5-ip>:8080` on another device.
 
 **Quick test without installing:** `ps5/build.sh send <ps5-ip>` (elfldr on port 9021).
 
@@ -45,7 +47,7 @@ Calibration asks you to hold still until a ring closes: that measures the gyro's
 
 ### Files
 
-`src/game.cpp` is the game, `src/stage.cpp` the levels, `src/render.cpp` the software renderer (1080p, dropping to 900p or 720p if frames run late), `src/platform_ps5.cpp` everything console-specific. `./build.sh test` builds the same code for this PC with bots playing: `build/test/coverline-test coop normal`. Settings, best score and log are saved beside the game.
+`src/game.cpp` is the game, `src/stage.cpp` the levels, `src/render.cpp` the software renderer (1080p, dropping to 900p or 720p if frames run late), `src/platform_ps5.cpp` everything console-specific. `./build.sh test` builds the same code for this PC with bots playing: `build/test/coverline-test coop normal`. Settings, best score and log are saved beside the game, or in `/data/coverline` for the ShadowMount app. `app/` holds what turns the game into an installed app.
 
 Console API details and the framebuffer tiling come from ps5-payload-dev's SDL port (zlib licence); trigger packets from [duaLib](https://github.com/WujekFoliarz/duaLib).
 
@@ -104,4 +106,4 @@ Gyros drift slowly. If the aim wanders, point at the middle of the screen and pr
 
 ## Licence
 
-The PS5 version links GPL startup code from ps5-payload-sdk, so it is distributed under the GNU GPL v3 or later. Texts and credits: `ps5/dist/LICENSES.txt`, `ps5/dist/GPL-3.0.txt`.
+The PS5 version links GPL startup code from ps5-payload-sdk and ps5-native-app-boilerplate, so it is distributed under the GNU GPL v3 or later. Texts and credits: `ps5/dist/LICENSES.txt`, `ps5/dist/GPL-3.0.txt`.

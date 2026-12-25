@@ -93,7 +93,7 @@ static void cylinder(const xf &m, const Look &l, int flags) {
 struct Canvas {
     int w, h;
     u32 *p;
-    Canvas(int w_, int h_, u32 grey) : w(w_), h(h_), p((u32 *)malloc(w_ * h_ * 4)) { for (int i = 0; i < w * h; i++) p[i] = 0xff000000 | grey * 0x010101; }
+    Canvas(int w_, int h_, u32 grey) : w(w_), h(h_), p((u32 *)mem_alloc(w_ * h_ * 4)) { for (int i = 0; i < w * h; i++) p[i] = 0xff000000 | grey * 0x010101; }
     void fill(int x, int y, int fw, int fh, u32 argb) {
         float a = (argb >> 24) / 255.f;
         for (int j = max(0, y); j < min(h, y + fh); j++)
@@ -111,7 +111,7 @@ struct Canvas {
             fill((int)(rnd() * w), (int)(rnd() * h), s, s, a | (rnd() < 0.6f ? 0 : 0xffffff));
         }
     }
-    Tex *done() { Tex *t = tex_make(w, h, p); free(p); return t; }
+    Tex *done() { Tex *t = tex_make(w, h, p); mem_free(p); return t; }
 };
 
 static Tex *corrugated(const char *label) {
