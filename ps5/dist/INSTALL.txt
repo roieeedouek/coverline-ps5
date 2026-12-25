@@ -1,0 +1,44 @@
+COVERLINE: PIER 9
+Motion-aimed cover shooter for PS5 homebrew. One or two players.
+
+Beta: tested on a PC against stand-ins for the console's libraries, not yet on
+a real PS5.
+
+
+YOU NEED
+  A PS5 that already runs a homebrew loader: websrv, started through elfldr.
+  One DualSense per player.
+
+
+INSTALL
+  USB drive:  copy the "homebrew" folder to the root of the drive (exFAT).
+  FTP:        copy "homebrew/Coverline" to /data/homebrew/ on the console.
+
+  You should end up with one of:
+    /mnt/usb0/homebrew/Coverline/eboot.elf
+    /data/homebrew/Coverline/eboot.elf
+
+  Start it from the homebrew launcher, or open http://<ps5-ip>:8080 in a
+  browser on another device and pick Coverline. Close other homebrew first.
+
+  To remove it, delete the Coverline folder.
+
+
+PLAY
+  Hold the controller like a gun and pull R2 or L2 to join. Point at the
+  centre target, hold still until the ring closes, then shoot the three targets.
+
+  Fire                R2 or L2, whichever you used to calibrate
+  Step out of cover   hold the other trigger, L1, R1 or CROSS
+  Hide and reload     let go
+  Re-centre aim       point at the middle of the screen, press TRIANGLE
+  Pause               OPTIONS
+  Aim with the stick  press TRIANGLE while calibrating
+
+  Player 2 needs their own signed-in user and controller, and can join at any
+  time by pulling a trigger. If your partner goes down, shoot the medkit.
+
+
+SOMETHING WRONG?
+  Look for coverline.log beside eboot.elf, or in /data. It lists what the
+  console refused. Settings are in coverline.cfg; delete it to reset them.

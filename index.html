@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Coverline: Pier 9</title>
+  <link rel="icon" href="assets/icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+
+  <div id="hud" hidden>
+    <div class="score"><b id="score">0</b><span id="combo"></span></div>
+    <div class="clock" id="clock"><b id="sec">00</b><span id="cent">00</span></div>
+    <div class="boss" id="boss" hidden><span>GUNSHIP</span><i><em id="bossbar"></em></i></div>
+    <div class="lives" id="lives" aria-label="Lives"></div>
+    <div class="ammo"><span id="weapon"></span><div id="rounds"></div></div>
+    <div class="pedal" id="pedal"><b>HOLD <kbd id="pedalkey">L2</kbd> TO STEP OUT</b><span>Let go to take cover and reload</span></div>
+    <div id="toast"></div>
+  </div>
+  <div id="marks"></div>
+  <div id="hurt"></div>
+  <div id="banner"><b></b><span></span></div>
+
+  <section class="screen" id="title">
+    <h1>COVER<br>LINE</h1>
+    <p class="lead" id="padstate"></p>
+    <nav>
+      <button data-do="connect" id="connect">Connect DualSense</button>
+      <button data-do="start" id="start">Start mission</button>
+      <button data-do="calibrate" id="recal" hidden>Calibrate aim</button>
+      <button data-do="settings">Settings</button>
+    </nav>
+    <p class="foot" id="hint"></p>
+  </section>
+
+  <section class="screen" id="calibrate" hidden>
+    <div class="target" id="target"><i></i></div>
+    <div class="calib">
+      <svg viewBox="0 0 220 120" aria-hidden="true">
+        <path class="tv" d="M30 6h160v10H30z"/>
+        <path class="ray" d="M110 58V24m-7 9 7-10 7 10"/>
+        <path class="body" d="M66 66q44-9 88 0 14 3 19 24 5 22-7 24-10 1-19-17-5-7-14-7H87q-9 0-14 7-9 18-19 17-12-2-7-24 5-21 19-24z"/>
+        <path class="trig" d="M70 62q9-6 20-5M150 62q-9-6-20-5"/>
+      </svg>
+      <h2 id="calhead"></h2>
+      <p id="caltext"></p>
+      <p class="error" id="calerror" role="alert"></p>
+    </div>
+  </section>
+
+  <section class="screen" id="settings" hidden>
+    <h2>Settings</h2>
+    <nav id="options"></nav>
+    <nav><button data-do="back">Back</button></nav>
+  </section>
+
+  <section class="screen" id="pause" hidden>
+    <h2>Paused</h2>
+    <p class="lead" id="pausewhy"></p>
+    <nav>
+      <button data-do="resume">Resume</button>
+      <button data-do="calibrate" id="pausecal">Calibrate aim</button>
+      <button data-do="settings">Settings</button>
+      <button data-do="quit">Quit to title</button>
+    </nav>
+  </section>
+
+  <section class="screen" id="over" hidden>
+    <h2 id="overwhy"></h2>
+    <div class="count" id="count">9</div>
+    <nav>
+      <button data-do="continue">Continue <small>half score</small></button>
+      <button data-do="quit">Give up</button>
+    </nav>
+  </section>
+
+  <section class="screen" id="results" hidden>
+    <h2>Pier 9 secured</h2>
+    <div class="grade" id="grade"></div>
+    <dl id="tally"></dl>
+    <nav>
+      <button data-do="start">Play again</button>
+      <button data-do="quit">Title</button>
+    </nav>
+  </section>
+
+  <div id="cross" hidden><i></i></div>
+  <noscript>This game needs JavaScript.</noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
