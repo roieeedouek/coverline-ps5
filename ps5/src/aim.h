@@ -27,6 +27,8 @@ public:
     /** Null on success, else a message for the player. */
     const char *calibrate(const quat shots[3]);
     void recentre();
+    /** Twist of the gun about its barrel since calibration; clockwise, seen by the player, is positive. */
+    float roll() const;
     void relearn() { learning = true; learned = 0; }
     /** 0..1: how well the gyro's zero is known. */
     float steadiness() const { return min(1.f, learned / 1.5f); }
@@ -39,7 +41,7 @@ private:
     float learned = 0; // seconds of evidence behind the bias
     int rest_count = 0;
     bool settled = false;
-    v3 barrel = {0, 0, -1}, forward = {0, 0, -1}, right = {1, 0, 0};
+    v3 barrel = {0, 0, -1}, forward = {0, 0, -1}, right = {1, 0, 0}, top = {0, 1, 0};
     float gain[2] = {1.4f, 2.4f}, offset[2] = {0, 0};
     Past past[64];
     int head = 0, count = 0;

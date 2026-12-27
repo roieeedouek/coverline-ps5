@@ -1,3 +1,4 @@
 node_modules/
 ps5/.toolchain/
 ps5/build/
+__pycache__/

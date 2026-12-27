@@ -1,0 +1,51 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Temporal anti-aliasing that also upscales to the output size. a.x: output slot; F.history: input slot or -1.
+layout(local_size_x = 8, local_size_y = 8) in;
+vec3 ycc(vec3 c) { return vec3(dot(c, vec3(.25, .5, .25)), dot(c, vec3(.5, 0, -.5)), dot(c, vec3(-.25, .5, -.25))); }
+vec3 rgb(vec3 c) { float t = c.x - c.z; return vec3(t + c.y, c.x + c.z, t - c.y); }
+vec3 squash(vec3 c) { return c / (1 + luma(c)); }
+vec3 expand(vec3 c) { return c / max(1 - luma(c), .002); }
+vec3 history(vec2 uv) { // Catmull-Rom, 5 taps
+    vec2 p = uv * F.out_size, c = floor(p - .5) + .5, f = p - c, w0 = f * (-.5 + f * (1 - .5 * f)), w1 = 1 + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2 - 1.5 * f)), w3 = f * f * (-.5 + .5 * f), w12 = w1 + w2;
+    vec2 a = (c - 1) / F.out_size, b = (c + w2 / w12) / F.out_size, d = (c + 2) / F.out_size;
+    int h = F.history;
+    vec4 s = vec4(textureLod(sampler2D(tex[h], smp[1]), b, 0).rgb, 1) * w12.x * w12.y + vec4(textureLod(sampler2D(tex[h], smp[1]), vec2(a.x, b.y), 0).rgb, 1) * w0.x * w12.y +
+             vec4(textureLod(sampler2D(tex[h], smp[1]), vec2(d.x, b.y), 0).rgb, 1) * w3.x * w12.y + vec4(textureLod(sampler2D(tex[h], smp[1]), vec2(b.x, a.y), 0).rgb, 1) * w12.x * w0.y +
+             vec4(textureLod(sampler2D(tex[h], smp[1]), vec2(b.x, d.y), 0).rgb, 1) * w12.x * w3.y;
+    return max(s.rgb / s.w, vec3(0));
+}
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(px, ivec2(F.out_size)))) return;
+    vec2 uv = (vec2(px) + .5) / F.out_size, at = uv * F.size + F.jitter; // F.jitter: how far the picture moved, in render pixels
+    ivec2 c = ivec2(floor(at)), hi = ivec2(F.size) - 1, near_ = c;
+    float ratio = F.out_size.x / F.size.x, best = -1, total = 0, close = 0;
+    vec3 sum = vec3(0), m1 = vec3(0), m2 = vec3(0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        ivec2 q = clamp(c + ivec2(x, y), ivec2(0), hi);
+        vec3 s = ycc(squash(texelFetch(tex[T_HDR], q, 0).rgb));
+        vec2 d = (vec2(c + ivec2(x, y)) + .5 - at) * ratio;
+        float w = exp(-dot(d, d) * .85), z = texelFetch(tex[T_DEPTH], q, 0).r;
+        sum += s * w; total += w; close = max(close, w);
+        m1 += s; m2 += s * s;
+        if (z > best) { best = z; near_ = q; }
+    }
+    vec3 now = sum / max(total, 1e-5);
+    if (F.history < 0) { imageStore(img[pc.a.x], px, vec4(expand(max(rgb(texelFetch(tex[T_HDR], clamp(c, ivec2(0), hi), 0).rgb * 0 + now), vec3(0))), 1)); return; }
+    vec2 v = texelFetch(tex[T_MOTION], near_, 0).rg;
+    if (best <= 0) { vec4 h = F.prev_vp * vec4(world_at((vec2(near_) + .5) / F.size, 1e-5), 1); vec4 k = F.vp_still * vec4(world_at((vec2(near_) + .5) / F.size, 1e-5), 1); v = (k.xy / k.w - h.xy / h.w) * .5; }
+    vec2 was = uv - v;
+    float alpha = clamp(close * .16, .012, .16);
+    if (any(lessThan(was, vec2(0))) || any(greaterThan(was, vec2(1)))) alpha = 1;
+    m1 /= 9; vec3 sd = sqrt(max(m2 / 9 - m1 * m1, vec3(0)));
+    vec3 old = ycc(squash(history(was)));
+    float speed = length(v * F.out_size);
+    vec3 box = sd * mix(1.75, 1.1, clamp(speed * .08, 0, 1)) + .0015;
+    vec3 off = old - m1, k = abs(off) / box;
+    float over = max(k.x, max(k.y, k.z));
+    if (over > 1) old = m1 + off / over;
+    alpha = max(alpha, clamp(speed * .004, 0, .1) * close);
+    imageStore(img[pc.a.x], px, vec4(expand(max(rgb(mix(old, now, alpha)), vec3(0))), 1));
+}

@@ -6,50 +6,62 @@ An arcade cover shooter in the Time Crisis style, aimed with the DualSense's mot
 
 There are two versions:
 
-- **PS5 homebrew** (`ps5/`): native, one or two players, for a jailbroken console.
+- **PS5 homebrew** (`ps5/`): native, one to four players, for a jailbroken console.
 - **Browser** (everything else): one player, Chrome or Edge on a computer, DualSense by USB or Bluetooth.
 
 ## PS5 homebrew
 
-Needs a jailbroken console running [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) (home-screen app) or a homebrew loader such as [websrv](https://github.com/ps5-payload-dev/websrv). It uses only Sony's pad, video, audio and user libraries, and changes nothing on the system.
+Needs a jailbroken console running [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus). It changes nothing on the system.
 
-> Beta. Both versions start and run on a real PS5 (firmware 13.60). Full missions and co-op have only been tested by bots on a PC. If something misbehaves, `coverline.log` has the console's error codes.
+> Beta. Version 2.0 has been played on a real PS5 (firmware 13.60) with two controllers and a phone, at 60 frames a second and 4K output. Three and four players have only been tested on a PC, by bots. If something misbehaves, `/data/coverline/coverline.log` has the console's error codes.
 
-**Build** (Linux or WSL, x86-64): `ps5/build.sh`. The first run downloads the toolchain into `ps5/.toolchain`; no root needed.
+- **A window, not a screen.** Stand your phone below the TV and it follows your head: lean, and you see round the crates. Duck to hide, stand to fire, step aside to dodge, run on the spot to move up.
+- **Rendered on the GPU** through Vulkan: physically based materials, baked bounce light, shadows, reflections, temporal upscaling to 4K.
+- **7.1 sound.** Every shot, ricochet and footstep has a place in the room, with echo that changes between the yard and the warehouse. Gunshots also come from the controller.
+- **DualSense throughout:** motion aiming, the gun turns with your wrist, flick up to reload, per-weapon triggers, touchpad, light bar.
 
-**Release:** `ps5/build.sh release` writes the game and source zips to `ps5/build/release`. The version is in `ps5/dist/VERSION`.
+**Install:** `ps5/build.sh install <ps5-ip>` (elfldr on port 9021), or copy the folder `ps5/build/PPSA97119` to `/data/homebrew/`. Close the game before updating it. How to play, and how to connect the phone: [`ps5/dist/INSTALL.txt`](ps5/dist/INSTALL.txt).
 
-**Install for ShadowMount:** `ps5/build.sh install <ps5-ip>` (elfldr on port 9021), or copy the folder `ps5/build/shadowmount/PPSA97119` to `/data/homebrew/`. ShadowMount adds it to the home screen. Close the game before updating it.
+**Build** (Ubuntu 24.04 or WSL, x86-64, no root):
 
-**Install for websrv:** copy the folder `ps5/build/homebrew/Coverline` to `/data/homebrew/` on the console by FTP, or to a `homebrew` folder on a USB drive. Start it from the homebrew launcher, or open `http://<ps5-ip>:8080` on another device.
+```
+ps5/setup.sh --art     # compilers, GPU driver, art sources: several GB
+ps5/build.sh assets    # models, textures, sounds, baked light
+ps5/build.sh           # the app, in ps5/build/PPSA97119
+ps5/build.sh release   # game and source zips, in ps5/build/release
+```
 
-**Quick test without installing:** `ps5/build.sh send <ps5-ip>` (elfldr on port 9021).
+### Up to four players
 
-### Two players
+Each player needs their own signed-in user (a guest or offline one is fine) and a DualSense. Pull the trigger to join, even mid-mission. With the phone camera, stand side by side in player order, player 1 on the left, and turn the phone on its side.
 
-The second player needs their own signed-in user (a guest or offline one is fine) with a second DualSense. Either player pulls the trigger to join, even mid-mission.
-
-- Each player has their own cover, lives, ammo, crosshair and trigger feel: P1 is orange, P2 is blue.
+- Each player has their own cover, lives, ammo, crosshair and trigger feel: P1 is orange, P2 blue, P3 pink, P4 lime.
+- More players bring more enemies and a tougher gunship.
 - Warning rings carry the colour of whoever is about to be hit.
-- If your partner goes down, shoot the medkit that appears to bring them back.
+- If someone goes down, shoot the medkit that appears: it brings back everyone who is down.
 - Hit the same enemy together for a **crossfire** bonus.
 
-### Controls
+### Phone camera
 
-| | |
-|---|---|
-| Fire | R2 or L2: whichever you use for the first calibration shot |
-| Step out of cover | Hold the other trigger, L1, R1 or ✕. Let go to hide and reload |
-| Re-centre aim | Point at the middle of the screen, press △ |
-| Pause | OPTIONS |
-
-Calibration asks you to hold still until a ring closes: that measures the gyro's drift. Press △ there to aim with a stick instead.
+The game runs a small HTTPS server on port 8443. The phone's browser finds your body itself with [MediaPipe](https://github.com/google-ai-edge/mediapipe) and sends back a few numbers per frame, so the video never leaves the phone. The page isn't allowed to contact anything but the console. Browsers only give the camera to secure pages, so the console makes its own certificate the first time; that is why the phone shows a warning.
 
 ### Files
 
-`src/game.cpp` is the game, `src/stage.cpp` the levels, `src/render.cpp` the software renderer (1080p, dropping to 900p or 720p if frames run late), `src/platform_ps5.cpp` everything console-specific. `./build.sh test` builds the same code for this PC with bots playing: `build/test/coverline-test coop normal`. Settings, best score and log are saved beside the game, or in `/data/coverline` for the ShadowMount app. `app/` holds what turns the game into an installed app.
+| | |
+|---|---|
+| `src/game.cpp` | The game: mission, weapons, enemies, menus |
+| `src/render.cpp`, `src/shaders/` | Vulkan renderer |
+| `src/actor.cpp` | Soldiers: poses, movement, falling |
+| `src/stage.cpp` | The levels, and their baked light |
+| `src/audio.cpp` | 7.1 mixer, echo, music |
+| `src/track.cpp`, `web/index.html` | Phone camera: server, filtering, page |
+| `src/aim.cpp` | Turns gyro readings into a light gun |
+| `src/platform_ps5.cpp` | Everything specific to the console |
+| `art/` | Fetches and packs the models, textures and sounds ([credits](ps5/art/CREDITS.md)) |
 
-Console API details and the framebuffer tiling come from ps5-payload-dev's SDL port (zlib licence); trigger packets from [duaLib](https://github.com/WujekFoliarz/duaLib).
+**Tests:** `./build.sh test` builds the same code for this PC with bots playing: `build/test/coverline-test four normal`. `test/track.cpp` checks the body tracking, `test/phone.cpp` runs only the phone server.
+
+The GPU driver is [PS5_Mesa](https://github.com/mihawk-99/PS5_Mesa), linked with [PS5_Vulkan](https://github.com/mihawk-99/PS5_Vulkan)'s tools. Console API details come from ps5-payload-dev's SDL port; trigger packets from [duaLib](https://github.com/WujekFoliarz/duaLib).
 
 # Browser version
 
@@ -106,4 +118,4 @@ Gyros drift slowly. If the aim wanders, point at the middle of the screen and pr
 
 ## Licence
 
-The PS5 version links GPL startup code from ps5-payload-sdk and ps5-native-app-boilerplate, so it is distributed under the GNU GPL v3 or later. Texts and credits: `ps5/dist/LICENSES.txt`, `ps5/dist/GPL-3.0.txt`.
+The PS5 version links GPL code and uses a GPL model, so it is distributed under the GNU GPL v3 or later. Texts and credits: `ps5/dist/LICENSES.txt`, `ps5/dist/GPL-3.0.txt`.

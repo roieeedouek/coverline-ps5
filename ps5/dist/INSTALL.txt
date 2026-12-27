@@ -1,51 +1,67 @@
 COVERLINE: PIER 9
-Motion-aimed cover shooter for PS5 homebrew. One or two players.
+Motion-aimed cover shooter for PS5 homebrew. One to four players.
 
-Beta: starts and runs on a real PS5 (firmware 13.60). Full missions and co-op
-have only been tested by bots on a PC.
+Beta. Version 2.0 has been played on a real PS5 (firmware 13.60) with two controllers and
+a phone, at 60 frames a second. Three and four players have only been tested on a PC, by bots.
 
 
 YOU NEED
-  A jailbroken PS5 running ShadowMountPlus, or the websrv homebrew launcher.
-  One DualSense per player.
+  A jailbroken PS5 running ShadowMountPlus.
+  One DualSense and one signed-in user per player, up to four. Guests are fine.
+  For the 3D view: a phone or tablet with a front camera, on the same Wi-Fi.
+  For surround sound: 7.1 or 5.1 speakers, or a headset. Stereo works too.
 
 
-INSTALL FOR SHADOWMOUNT (home screen)
+INSTALL
   Copy the folder "homebrew/PPSA97119" to /data/homebrew/ on the console, for
   example by FTP. ShadowMount adds "Coverline: Pier 9" to the home screen.
-  Close the game before updating it.
-
-
-INSTALL FOR WEBSRV
-  USB drive:  copy the "homebrew" folder to the root of the drive (exFAT).
-  FTP:        copy "homebrew/Coverline" to /data/homebrew/ on the console.
-
-  You should end up with one of:
-    /mnt/usb0/homebrew/Coverline/eboot.elf
-    /data/homebrew/Coverline/eboot.elf
-
-  Start it from the homebrew launcher, or open http://<ps5-ip>:8080 in a
-  browser on another device and pick Coverline. Close other homebrew first.
-
-  To remove it, delete the Coverline folder.
+  Close the game before updating it. The first start takes longer.
 
 
 PLAY
   Hold the controller like a gun and pull R2 or L2 to join. Point at the
   centre target, hold still until the ring closes, then shoot the three targets.
 
-  Fire                R2 or L2, whichever you used to calibrate
-  Step out of cover   hold the other trigger, L1, R1 or CROSS
-  Hide and reload     let go
-  Re-centre aim       point at the middle of the screen, press TRIANGLE
-  Pause               OPTIONS
-  Aim with the stick  press TRIANGLE while calibrating
+  Fire                 R2 or L2, whichever you used to calibrate
+  Step out of cover    hold the other trigger, L1, R1 or CROSS
+  Hide and reload      let go
+  Quick reload         flick the muzzle up, above the screen
+  Swap weapon          swipe the touchpad, or press CIRCLE
+  Re-centre            point at the middle of the screen, press SQUARE
+                       (with the phone camera, this centres your head too)
+  Pause                OPTIONS
 
-  Player 2 needs their own signed-in user and controller, and can join at any
-  time by pulling a trigger. If your partner goes down, shoot the medkit.
+  Players can join at any time by pulling a trigger. More players means more
+  enemies and a tougher gunship. If someone goes down, shoot the medkit: it
+  brings back everyone who is down.
+
+
+3D VIEW WITH A PHONE
+  1. In the game, open "Phone camera" and scan the code.
+  2. The browser warns that the page isn't trusted, because the PS5 makes its
+     own certificate. Choose Advanced, then Proceed. On an iPhone: Show
+     Details, then "visit this website".
+  3. Allow the camera. Stand the phone just below the TV, facing you, where it
+     sees your head and hips.
+  4. Stand where you'll play and press Centre. With more players, stand side by
+     side in order, player 1 on the left, and turn the phone on its side so it
+     sees you all.
+
+  Move your head       the screen becomes a window into the pier
+  Stand up / duck      step out / hide and reload, instead of the trigger
+  Step aside           dodge a shot marked with a red ring
+  Run on the spot      move to the next area faster
+
+  The video never leaves the phone; only positions go to the console.
+  Turn any of it down under Settings: Head tracking, Body control.
+
+
+SOUND
+  Settings has a speaker test. If back and side speakers are the wrong way
+  round, change "Rear speakers".
 
 
 SOMETHING WRONG?
-  Look for coverline.log in /data/coverline (ShadowMount) or beside eboot.elf
-  (websrv). It lists what the
-  console refused. Settings are in coverline.cfg; delete it to reset them.
+  /data/coverline/coverline.log lists what the console refused. Settings are in
+  coverline.cfg beside it; delete it to reset them. Delete phone.key to make a
+  new certificate.

@@ -38,11 +38,17 @@ extern int g_pickup_count;
 
 void stage_build();
 void stage_reset();
+/** The camera, set before stage_draw: lamps near it are lit. */
+extern v3 g_eye;
 void stage_draw(float time);
 /** Distance along the ray to scenery, or `far` if nothing is hit. */
-float stage_trace(v3 from, v3 dir, float near, float far);
+float stage_trace(v3 from, v3 dir, float near, float far, v3 *normal = nullptr);
 /** Ray against a box given by a transform and half extents. Negative if missed. */
-float ray_box(const xf &m, v3 half, v3 from, v3 dir, float near);
-
-struct Shapes { Mesh *box, *sphere, *cylinder, *dome, *capsule, *cone; };
-extern Shapes g_shape;
+float ray_box(const xf &m, v3 half, v3 from, v3 dir, float near, v3 *normal = nullptr);
+/** Pushes a small ball out of the ground and scenery; for ragdolls and shell cases. */
+bool stage_push(v3 &p, float radius);
+/** 0 outdoors, 1 inside the warehouse; for sound and dust. */
+float stage_indoors(v3 p);
+/** Bounce light, computed on a PC by build.sh and shipped with the game. */
+bool stage_light_load(const char *path);
+bool stage_light_bake(const char *path);

@@ -8,7 +8,7 @@
   "conceptId": "97119",
   "contentBadgeType": 1,
   "contentId": "UP9000-PPSA97119_00-COVERLINEPIER900",
-  "contentVersion": "01.000.000",
+  "contentVersion": "02.010.000",
   "downloadDataSize": 256,
   "gameIntent": { "permittedIntents": [ { "intentType": "launchActivity" } ] },
   "kernel": { "flexibleMemorySize": 536870912 },

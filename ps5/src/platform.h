@@ -2,7 +2,7 @@
 #pragma once
 #include "base.h"
 
-constexpr int PLAYERS = 2;
+constexpr int PLAYERS = 4;
 
 enum Button : u32 {
     BTN_L3 = 0x2, BTN_R3 = 0x4, BTN_OPTIONS = 0x8, BTN_UP = 0x10, BTN_RIGHT = 0x20, BTN_DOWN = 0x40, BTN_LEFT = 0x80,
@@ -16,6 +16,8 @@ struct PadState {
     u32 buttons;
     float l2, r2;       // 0..1
     float sx, sy;       // either stick, -1..1
+    int fingers;        // on the touchpad
+    float tx, ty;       // where the first one is, 0..1
     MotionSample samples[64];
     int count;
 };
@@ -33,8 +35,11 @@ struct PadOutput {
 
 void game_init();
 /** One frame: input in, picture queued and rendered, controller output back. */
-void game_frame(float dt, const PadState pads[PLAYERS], PadOutput out[PLAYERS], void (*present)(const u32 *, int, int));
+void game_frame(float dt, const PadState pads[PLAYERS], PadOutput out[PLAYERS]);
 bool game_wants_exit();
 /** Full path for a file the game may write. Valid until the next call. */
 const char *data_path(const char *name);
+/** Full path of a file that came with the game. */
+const char *asset_path(const char *name);
+bool thread_start(void *(*run)(void *), void *arg);
 void log_line(const char *format, ...) __attribute__((format(printf, 1, 2)));

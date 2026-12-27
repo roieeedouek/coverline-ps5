@@ -125,6 +125,7 @@ const char *MotionAim::calibrate(const quat s[3]) {
     forward = unit(f);
     right = cross(forward, {0, 1, 0});
     barrel = rotate(conj(s[0]), forward);
+    top = rotate(conj(s[0]), {0, 1, 0});
     float ya, pa, yb, pb;
     angles(s[1], ya, pa);
     angles(s[2], yb, pb);
@@ -140,6 +141,15 @@ const char *MotionAim::calibrate(const quat s[3]) {
     calibrated = true;
     learning = false;
     return nullptr;
+}
+
+float MotionAim::roll() const {
+    if (!calibrated) return 0;
+    v3 w = rotate(q, barrel), level = v3{0, 1, 0} - w * w.y, u = rotate(q, top);
+    if (len(level) < 0.2f) return 0; // pointing straight up or down
+    level = unit(level);
+    u = unit(u - w * dot(u, w));
+    return atan2f(dot(cross(level, u), w), dot(level, u));
 }
 
 void MotionAim::recentre() {

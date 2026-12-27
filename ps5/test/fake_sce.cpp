@@ -1,13 +1,14 @@
-// Stand-in for the console's libraries, so the real PS5 build of the game (video
-// tiling, pad decoding, trigger packets, audio threads and all) runs on a PC.
+// Stand-in for the console's libraries, so the real PS5 build of the game (renderer,
+// pad decoding, trigger packets, audio threads and all) runs on a PC.
 // Two simulated DualSenses are held like guns by bots that play the mission.
 //
-//   coverline-test <solo|coop|dropin|reckless|unplug|stick> <easy|normal|hard> [frames-dir [every-n-frames]]
+//   coverline-test <menus|body|solo|coop|three|four|come-go|dropin|reckless|unplug|stick> <easy|normal|hard> [frames-dir [every-n-frames]]
 #include "../src/aim.h"
 #include "../src/platform.h"
 #include "../src/render.h"
 #include "../src/audio.h"
 #include "probe_api.h"
+#include "../src/track.h"
 #include <unistd.h>
 
 // ---- scenario
@@ -15,12 +16,21 @@ static const char *g_mode;
 static const char *g_dir;
 static int g_every = 0;
 bool g_skip_render;
+static bool g_settling;
 static int g_frame;
 static int g_problems;
 #define EXPECT(c, ...) do { if (!(c)) { if (g_problems++ < 12) { printf("PROBLEM (frame %d): ", g_frame); printf(__VA_ARGS__); printf("\n"); } } } while (0)
 static bool mode(const char *m) { return !strcmp(g_mode, m); }
 
 double sys_seconds() { return g_frame / 60.0; }
+double track_clock() { return 1000 + g_frame / 60.0; }
+/** "body": player 1 stands in front of the phone, stands up to fight, ducks to hide and never touches the pedal. */
+static void stand_there(bool up) {
+    static float y = 0;
+    y += clamp((up ? 0.f : -0.42f) - y, -0.035f, 0.035f);
+    v3 p = {0.1f + 0.05f * sinf(g_frame * 0.02f), 0.7f + y, 2.4f};
+    if (g_frame % 2 == 0) track_sample(&p, 1, track_clock() - 0.06);
+}
 
 // ---- simulated hands
 constexpr float HALF_W = 20 * RAD, HALF_H = 12 * RAD;
@@ -34,7 +44,7 @@ static struct Rig {
     float l2 = 0, r2 = 0, hold = 0;
     Want want = {};
     u64 clock = 1000000;
-} g_rig[2];
+} g_rig[PLAYERS];
 
 static float wobble(float t, float s) { return (sinf(t * 25 + s) + sinf(t * 41 + s * 2)) * 0.0015f; }
 static quat pose_at(const Rig &r, float x, float y) {
@@ -43,14 +53,17 @@ static quat pose_at(const Rig &r, float x, float y) {
 }
 static bool plugged(int i) {
     if (i == 0) return true;
-    if (mode("solo")) return false;
+    if (mode("solo") || mode("body")) return false;
     if (mode("dropin")) return g_frame > 60 * 40;
-    if (mode("unplug")) return g_frame < 60 * 45;
-    return true;
+    if (mode("unplug")) return i == 1 && g_frame < 60 * 45;
+    if (mode("three")) return i < 3;
+    if (mode("four")) return true;
+    if (mode("come-go")) return i == 1 ? g_frame < 60 * 40 : g_frame > 60 * (i == 2 ? 8 : 30); // seats close up and shift
+    if (mode("menus") || mode("reckless")) return i < (getenv("MANY") ? atoi(getenv("MANY")) : 2);
+    return i == 1;
 }
 
 extern "C" {
-struct VideoBuffer { void *data; u64 junk[3]; };
 struct Stick { u8 x, y; };
 struct PadTouch { u16 x, y; u8 finger, pad[3]; };
 struct PadData {
@@ -59,9 +72,9 @@ struct PadData {
 };
 
 int sceUserServiceInitialize(void *) { return (int)0x80960003; }
-int sceUserServiceGetLoginUserIdList(int u[4]) { u[0] = -1; u[1] = 0x1001; u[2] = mode("solo") ? -1 : 0x1002; u[3] = -1; return 0; }
+int sceUserServiceGetLoginUserIdList(int u[4]) { for (int i = 0; i < 4; i++) u[i] = i == 0 || plugged(i) || mode("dropin") || mode("unplug") || mode("come-go") ? 0x1001 + i : -1; return 0; }
 int scePadInit() { return 0; }
-int scePadOpen(int user, int type, int index, const void *) { EXPECT(type == 0 && index == 0, "pad type"); return user == 0x1001 ? (int)0x80920004 : 0x502; }
+int scePadOpen(int user, int type, int index, const void *) { EXPECT(type == 0 && index == 0, "pad type"); return user == 0x1001 ? (int)0x80920004 : user - 0x1001 + 0x501; }
 int scePadGetHandle(int user, int, int) { return user - 0x1001 + 0x501; }
 int scePadClose(int) { return 0; }
 int scePadSetMotionSensorState(int, int) { return 0; }
@@ -70,11 +83,11 @@ int scePadReadState(int, PadData *) { return -1; }
 
 int scePadRead(int handle, PadData *d, int) {
     int i = handle - 0x501;
-    EXPECT(i == 0 || i == 1, "bad pad handle %x", handle);
+    EXPECT(i >= 0 && i < PLAYERS, "bad pad handle %x", handle);
     Rig &r = g_rig[i];
     memset((void *)d, 0, 4 * sizeof *d);
     if (!plugged(i)) return 1;
-    bot(i, mode("reckless"), r.want);
+    if (mode("menus")) r.want = {0.2f + i * 0.1f, 0.42f + i * 0.2f, false, false, false}; else bot(i, mode("reckless"), r.want);
     Probe s = probe();
     bool stick = mode("stick") && i == 0;
 
@@ -99,10 +112,11 @@ int scePadRead(int handle, PadData *d, int) {
     r.hold -= 1 / 60.f;
     if (r.want.fire && r.hold <= 0 && r.settle > (s.calibrating == i ? 0.35f + 0.6f * (g_frame / 60 % 2) : 0.03f)) r.hold = r.want.automatic && s.calibrating < 0 ? 0.3f : 0.14f;
     float squeeze = clamp((r.hold > 0.07f ? 1 : 0) * 1.f, 0.f, 1.f);
-    bool left_handed = i == 1; // player 2 shoots with L2 and pedals with R2
+    bool left_handed = i & 1; // player 2 shoots with L2 and pedals with R2
     float &gun = left_handed ? r.l2 : r.r2, &pedal = left_handed ? r.r2 : r.l2;
     gun += clamp(squeeze - gun, -0.4f, 0.4f);
     pedal = r.want.pedal ? 1 : 0;
+    if (mode("body") && i == 0) { stand_there(s.phase != 2 || r.want.pedal); pedal = 0; }
 
     float x0 = r.x, y0 = r.y;
     float k = 0.28f;
@@ -138,8 +152,8 @@ struct PadVibration { u8 large, small; };
 struct PadColour { u8 r, g, b, a; };
 struct TriggerCommand { int mode; u8 padding[4]; u8 data[48]; };
 struct TriggerParam { u8 mask, padding[7]; TriggerCommand command[2]; };
-static int g_rumbles[2], g_lights[2], g_trigger_modes[2][2][4];
-static PadVibration g_motor[2];
+static int g_rumbles[PLAYERS], g_lights[PLAYERS], g_trigger_modes[PLAYERS][2][4];
+static PadVibration g_motor[PLAYERS];
 int scePadSetVibration(int h, const PadVibration *v) { int i = h - 0x501; g_rumbles[i]++; g_motor[i] = *v; return 0; }
 int scePadSetLightBar(int h, const PadColour *) { g_lights[h - 0x501]++; return 0; }
 int scePadSetTriggerEffect(int h, const TriggerParam *p) {
@@ -156,57 +170,25 @@ int scePadSetTriggerEffect(int h, const TriggerParam *p) {
     return 0;
 }
 
-// ---- video
 int sceSystemServiceHideSplashScreen() { return 0; }
 int sceSystemServiceLoadExec(const char *, const char **) { return 0; }
-int sceKernelAllocateMainDirectMemory(size_t n, size_t align, int, intptr_t *p) { *p = (intptr_t)aligned_alloc(align, n); return 0; }
-int sceKernelMapDirectMemory(void **v, size_t n, int, int, intptr_t p, size_t) { *v = (void *)p; memset(*v, 0, n); return 0; }
-int sceKernelCreateEqueue(void **q, const char *) { *q = nullptr; return 0; }
-int sceKernelWaitEqueue(void *, void *, int, int *n, unsigned *) { *n = 1; return 0; }
-int sceVideoOutOpen(int, int, int, const void *) { return 1; }
-int sceVideoOutAddFlipEvent(void *, int, void *) { return 0; }
-int sceVideoOutSetFlipRate(int, int) { return 0; }
-void sceVideoOutSetBufferAttribute2(void *, u64, u32, u32, u32 w, u32 h, u64, u32, u64) { (void)w; (void)h; }
-static u32 *g_buffer[2];
-int sceVideoOutRegisterBuffers2(int, int, int, VideoBuffer *b, int n, void *, int, void *) { EXPECT(n == 2, "buffers"); g_buffer[0] = (u32 *)b[0].data; g_buffer[1] = (u32 *)b[1].data; return 0; }
-
-static u32 offset(u32 x, u32 y) {
-    auto bit = [](u32 v, int from, int to) { return (v >> from & 1) << to; };
-    return bit(x, 0, 0) | bit(x, 1, 1) | bit(y, 0, 2) | bit(y, 1, 3) | bit(y, 2, 4) | bit(x, 2, 5) | bit(x ^ y, 3, 6) | bit(x ^ y, 4, 7) |
-           bit(x ^ y << 1, 6, 8) | bit(x << 1 ^ y, 6, 9) | bit(y, 3, 10) | bit(x, 4, 11) | bit(y, 6, 12) | bit(x, 6, 13) | bit(x, 7, 14) | bit(x, 8, 15);
-}
-static void dump(const u32 *tiled, const char *path) {
-    FILE *f = fopen(path, "wb");
-    static u8 rgb_[1920 * 1080 * 3];
-    for (int y = 0, o = 0; y < 1080; y++) for (int x = 0; x < 1920; x++) {
-        u32 p = tiled[(x / 512) * 65536 + (y / 128) * 128 * 1920 + offset(x % 512, y % 128)];
-        rgb_[o++] = p; rgb_[o++] = p >> 8; rgb_[o++] = p >> 16;
-    }
-    fprintf(f, "P6 1920 1080 255\n");
-    fwrite(rgb_, 1, sizeof rgb_, f);
-    fclose(f);
-}
-int sceVideoOutSubmitFlip(int, int index, u32, int64_t) {
-    if (!g_skip_render && g_dir) { char s[300]; snprintf(s, sizeof s, "%s/%06d.ppm", g_dir, g_frame); dump(g_buffer[index], s); }
-    return 0;
-}
-
 // ---- audio
-static double g_energy[3];
-static long g_samples[3], g_clipped;
+static double g_energy[AUDIO_CH + PLAYERS];
+static long g_samples[1 + PLAYERS], g_clipped;
+static FILE *g_wav;
 int sceAudioOutInit() { return 0; }
 int sceAudioOutOpen(int user, int type, int, u32 len, u32 rate, u32 fmt) {
     EXPECT(len % 256 == 0 && rate == 48000, "audio format");
-    EXPECT(type == 0 ? user == 0xff && fmt == 1 : type == 4 && fmt == 0, "audio port");
+    EXPECT(type == 0 ? user == 0xff && fmt == 5 : type == 4 && fmt == 0, "audio port");
     return type == 0 ? 1 : 2 + (user - 0x1001);
 }
-static FILE *g_wav;
 int sceAudioOutOutput(int h, const void *p) {
-    const int16_t *s = (const int16_t *)p;
-    int n = h == 1 ? 512 : 256;
-    for (int i = 0; i < n; i++) { g_energy[h - 1] += s[i] * s[i]; if (abs(s[i]) >= 32767) g_clipped++; }
-    g_samples[h - 1] += n;
-    if (h == 1 && g_wav) fwrite(p, 2, n, g_wav);
+    if (h == 1) {
+        const float *s = (const float *)p;
+        for (int i = 0; i < 256 * AUDIO_CH; i++) { EXPECT(isfinite(s[i]), "sound is not a number"); g_energy[i % AUDIO_CH] += s[i] * s[i]; if (fabsf(s[i]) > 1) g_clipped++; }
+        if (g_wav) fwrite(p, 4, 256 * AUDIO_CH, g_wav);
+    } else for (int i = 0; i < 256; i++) { float v = ((const int16_t *)p)[i] / 32768.f; g_energy[AUDIO_CH + h - 2] += v * v; }
+    g_samples[h - 1] += 256;
     usleep(5333);
     return 0;
 }
@@ -219,10 +201,24 @@ bool host_running() {
     static Probe was;
     static bool first = true;
     if (first) { first = false; g_began = clock_ms(); was = probe(); }
+    if (g_dir && !g_skip_render && !g_settling && g_frame) {
+        static u32 px[1920 * 1080];
+        int w, h;
+        if (render_capture(px, w, h)) {
+            char s[300];
+            snprintf(s, sizeof s, "%s/%06d.ppm", g_dir, g_frame);
+            FILE *f = fopen(s, "wb");
+            fprintf(f, "P6 %d %d 255\n", w, h);
+            for (int i = 0; i < w * h; i++) fwrite(&px[i], 1, 3, f);
+            fclose(f);
+        }
+    }
     g_frame++;
-    g_skip_render = !(g_every && g_frame % g_every == 0);
+    int into = g_every ? g_frame % g_every : 99; // a few frames in a row, for the anti-aliasing to settle; the last one is saved
+    g_skip_render = !g_every || into < g_every - 6;
+    if (into != g_every - 1) g_settling = true; else g_settling = false;
     Probe s = probe();
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < PLAYERS; i++) {
         EXPECT(isfinite(s.p[i].x) && isfinite(s.p[i].y), "aim is not a number");
         if (s.p[i].joined && !was.p[i].joined) printf("%6.1fs P%d joined\n", sys_seconds(), i + 1), g_joined_at = g_frame;
         if (!s.p[i].joined && was.p[i].joined) printf("%6.1fs P%d left\n", sys_seconds(), i + 1);
@@ -231,23 +227,26 @@ bool host_running() {
     }
     if (s.phase != was.phase || s.stop != was.stop) {
         static const char *names[] = {"attract", "moving", "fight", "clear", "over", "won"};
-        printf("%6.1fs %-7s stop %d  clock %4.1f  lives %d/%d  score %d/%d\n", sys_seconds(), names[s.phase], s.stop + 1, s.clock, s.p[0].lives, s.p[1].lives, s.p[0].score, s.p[1].score);
+        printf("%6.1fs %-7s stop %d  clock %4.1f  lives %d/%d/%d/%d  score %d/%d/%d/%d\n", sys_seconds(), names[s.phase], s.stop + 1, s.clock, s.p[0].lives, s.p[1].lives, s.p[2].lives, s.p[3].lives, s.p[0].score, s.p[1].score, s.p[2].score, s.p[3].score);
         if (s.phase == 4) g_over++;
     }
     was = s;
+    if (mode("menus") && g_every) { if (!show_menu(g_frame / g_every)) _exit(0); return true; }
     if (s.phase == 5) g_quiet++;
     bool done = g_quiet > 120 || g_over > 4, stuck = g_frame > 60 * 900;
     EXPECT(!stuck, "mission never finished");
     if (!done && !stuck) return true;
-    for (int i = 0; i < 2; i++) if (s.p[i].joined) {
+    for (int i = 0; i < PLAYERS; i++) if (s.p[i].joined) {
         printf("P%d: %d points, %d/%d hits, %d headshots, %d assists; %d rumbles, %d light changes, L2 modes %d/%d/%d/%d, R2 modes %d/%d/%d/%d\n", i + 1, s.p[i].score, s.p[i].hits, s.p[i].shots,
                s.p[i].heads, s.p[i].assists, g_rumbles[i], g_lights[i], g_trigger_modes[i][0][0], g_trigger_modes[i][0][1], g_trigger_modes[i][0][2], g_trigger_modes[i][0][3],
                g_trigger_modes[i][1][0], g_trigger_modes[i][1][1], g_trigger_modes[i][1][2], g_trigger_modes[i][1][3]);
         EXPECT(s.phase == 4 || (!g_motor[i].large && !g_motor[i].small), "motors left running");
         EXPECT(s.p[i].hits > 0, "P%d never hit anything", i + 1);
     }
-    for (int i = 0; i < 3; i++) printf("audio %d: rms %.0f  ", i, g_samples[i] ? sqrt(g_energy[i] / g_samples[i]) : 0);
-    printf("clipped %.4f%%\n", 100.0 * g_clipped / max(1L, g_samples[0]));
+    static const char *speaker[AUDIO_CH + PLAYERS] = {"L", "R", "C", "LFE", "BL", "BR", "SL", "SR", "pad1", "pad2", "pad3", "pad4"};
+    printf("loudness (dB):");
+    for (int i = 0; i < AUDIO_CH + PLAYERS; i++) { long n = g_samples[i < AUDIO_CH ? 0 : i - AUDIO_CH + 1]; printf(" %s %.0f", speaker[i], n ? 10 * log10(g_energy[i] / n + 1e-12) : -120.0); }
+    printf("  over: %ld\n", g_clipped);
     printf("%s: %d downs, %d revives, %d game overs, %d continues, %d frames in %.1f s, %d problems\n", s.phase == 5 ? "WON" : "LOST", g_downs, g_revives, g_over, s.continues, g_frame,
            (clock_ms() - g_began) / 1000, g_problems);
     fflush(stdout);
@@ -257,6 +256,8 @@ bool host_running() {
 __attribute__((constructor)) static void setup(int argc, char **argv) {
     if (argc < 3) { printf("usage: %s mode difficulty [frames-dir [every]]\n", argv[0]); _exit(2); }
     g_mode = argv[1];
+    char here[400];
+    if (!getenv("ASSETS") && getcwd(here, 380)) { strcat(here, "/build"); setenv("ASSETS", here, 1); }
     if (argc > 3) { g_dir = *argv[3] == '-' ? nullptr : realpath(argv[3], nullptr); g_every = argc > 4 ? atoi(argv[4]) : 60; }
     char tmp[] = "/tmp/coverline-XXXXXX";
     if (!mkdtemp(tmp) || chdir(tmp)) _exit(2);
@@ -269,5 +270,6 @@ __attribute__((constructor)) static void setup(int argc, char **argv) {
     g_rig[1].heading = -0.7f;
     g_rig[1].bias = {-0.012f, 0.006f, 0.01f};
     g_rig[1].swapped = true;
+    for (int i = 2; i < PLAYERS; i++) { g_rig[i] = g_rig[i - 2]; g_rig[i].heading += 0.6f * i; g_rig[i].bias = g_rig[i].bias * -0.7f; }
     for (Rig &r : g_rig) r.pose = pose_at(r, 0.5f, 0.5f);
 }

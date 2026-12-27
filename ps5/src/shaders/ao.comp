@@ -1,0 +1,80 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+// Half resolution. a.x = 0: horizon-based occlusion plus sun-lit fog; 1: smooth the occlusion.
+layout(local_size_x = 8, local_size_y = 8) in;
+float depth_at(ivec2 p) { return texelFetch(tex[T_DEPTH], clamp(p, ivec2(0), ivec2(F.size) - 1), 0).r; }
+
+void occlusion(ivec2 px) {
+    vec2 half_size = floor(F.size * .5);
+    ivec2 full = px * 2 + ivec2(F.frame & 1u, (F.frame >> 1) & 1u);
+    float z = depth_at(full);
+    vec2 uv = (vec2(full) + .5) / F.size;
+    if (z <= 0) { imageStore(img[T_AO_RAW], px, vec4(1)); return; }
+    vec3 p = world_at(uv, z), v = normalize(F.eye - p), n = unoct(texelFetch(tex[T_NORMAL], full, 0).rg);
+    float far = dot(p - F.eye, F.fwd);
+    p += n * .004 * far * .1;
+    float radius = .9, pixels = radius / far * F.size.y * 1.1;
+    float spin = ign(vec2(px)), jitter = ign(vec2(px.yx) + 17.3), sum = 0;
+    const int SLICES = 2, STEPS = 5;
+    for (int s = 0; s < SLICES; s++) {
+        float a = (s + spin) * PI / SLICES;
+        vec2 dir = vec2(cos(a), sin(a)) * min(pixels, 160);
+        for (int side = -1; side <= 1; side += 2) {
+            float horizon = 0;
+            for (int i = 0; i < STEPS; i++) {
+                float k = (i + jitter) / STEPS;
+                ivec2 q = full + ivec2(dir * side * k * k) + ivec2(sign(dir * side));
+                float zq = depth_at(q);
+                if (zq <= 0) continue;
+                vec3 d = world_at((vec2(q) + .5) / F.size, zq) - p;
+                float l = length(d), c = dot(d, n) / max(l, 1e-4) - .06;
+                horizon = max(horizon, c * clamp(1 - l * l / (radius * radius), 0, 1));
+            }
+            sum += horizon;
+        }
+    }
+    float ao = 1 - sum / (2 * SLICES);
+    imageStore(img[T_AO_RAW], px, vec4(clamp(ao * ao * .3 + ao * .7, 0, 1)));
+}
+void smooth_(ivec2 px) {
+    float here = depth_at(px * 2), sum = 0, w = 0;
+    for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
+        ivec2 q = clamp(px + ivec2(x, y), ivec2(0), ivec2(F.size * .5) - 1);
+        float z = depth_at(q * 2), k = exp(-abs(z - here) / max(here, 1e-6) * 40) * exp(-(x * x + y * y) * .18) + 1e-5;
+        sum += texelFetch(tex[T_AO_RAW], q, 0).r * k; w += k;
+    }
+    imageStore(img[T_AO], px, vec4(sum / w));
+}
+void fog(ivec2 px) {
+    ivec2 full = px * 2;
+    float z = depth_at(full);
+    vec2 uv = (vec2(full) + 1) / F.size;
+    vec3 far_p = world_at(uv, max(z, 1e-5)), d = far_p - F.eye;
+    float dist = length(d); d /= dist;
+    float reach = min(dist, 75);
+    const int STEPS = 18;
+    float dith = ign(vec2(px) + 31), mu = dot(d, F.sun_dir), g = .72;
+    float phase = (1 - g * g) / (4 * PI * pow(1 + g * g - 2 * g * mu, 1.5)) * 1.0 + .02;
+    vec3 light = vec3(0);
+    float trans = 1, prev = 0;
+    for (int i = 0; i < STEPS; i++) {
+        float t = (i + dith) / STEPS; t = t * t * reach;
+        float dt = max(t - prev, 0); prev = t;
+        vec3 p = F.eye + d * t;
+        float density = F.fog_density * exp(-max(p.y, 0) * .11) * (.55 + .9 * noise0(p.xz * .011 + vec2(p.y * .02 + F.time * .003, F.time * .002)).r);
+        vec3 in_ = F.sun * phase * sun_at(p) * 1.9 + ambient(p, vec3(0, 1, 0)) * .35;
+        for (int k = 0; k < F.light_count; k++) {
+            vec3 l = F.lights[k].p - p; float r = F.lights[k].range, q = dot(l, l);
+            if (q < r * r) { float w = 1 - q / (r * r); in_ += F.lights[k].c * w * w / (q + .6) * .05; }
+        }
+        float a = exp(-density * dt);
+        light += trans * (1 - a) * in_;
+        trans *= a;
+    }
+    imageStore(img[T_FOG], px, vec4(light, trans));
+}
+void main() {
+    ivec2 px = ivec2(gl_GlobalInvocationID.xy);
+    if (pc.a.x == 0) { occlusion(px); fog(px); } else smooth_(px);
+}

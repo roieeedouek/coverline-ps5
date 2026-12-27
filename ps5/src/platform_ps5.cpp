@@ -1,28 +1,18 @@
-// PS5 back end: video out, controllers, audio out, via the console's own libraries.
+// PS5 back end: controllers, audio out and the main loop, via the console's own libraries.
+// The picture goes out through Vulkan; see render.cpp.
 // Prototypes and struct layouts follow the ps5-payload-dev SDL2 port and duaLib.
 #include "audio.h"
 #include "platform.h"
 #include "render.h"
-#include <immintrin.h>
+#include <errno.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 extern "C" {
-struct VideoBuffer { void *data; u64 junk[3]; };
-struct VideoAttribute { u8 junk[80]; };
 int sceSystemServiceHideSplashScreen(void);
 int sceSystemServiceLoadExec(const char *, const char **);
-int sceKernelAllocateMainDirectMemory(size_t, size_t, int, intptr_t *);
-int sceKernelMapDirectMemory(void **, size_t, int, int, intptr_t, size_t);
-int sceKernelCreateEqueue(void **, const char *);
-int sceKernelWaitEqueue(void *, void *, int, int *, unsigned *);
-int sceVideoOutOpen(int, int, int, const void *);
-int sceVideoOutAddFlipEvent(void *, int, void *);
-int sceVideoOutSetFlipRate(int, int);
-int sceVideoOutSubmitFlip(int, int, u32, int64_t);
-void sceVideoOutSetBufferAttribute2(VideoAttribute *, u64, u32, u32, u32, u64, u32, u64);
-int sceVideoOutRegisterBuffers2(int, int, int, VideoBuffer *, int, VideoAttribute *, int, void *);
 
 int sceUserServiceInitialize(void *);
 int sceUserServiceGetLoginUserIdList(int users[4]);
@@ -91,68 +81,6 @@ void log_line(const char *format, ...) {
     va_end(b);
 }
 #define CHECK(call) ([&] { int r_ = (int)(call); if (r_ < 0) log_line("FAILED 0x%08x: %s", (unsigned)r_, #call); return r_; }())
-
-// ---------------------------------------------------------------- video
-
-static struct {
-    int handle;
-    void *events;
-    u32 *buffer[2];
-    int index;
-    int64_t frame;
-    u32 column[OUT_W / 4], row[128];
-} V;
-
-// The console scans out a tiled surface: 512x128 pixel tiles with bank swizzling.
-// The bit pattern and 8-row blit come from the SDL2 port's PS5_Tilemap (zlib licence).
-static u32 tile_offset(u32 x, u32 y) {
-    return (x & 1) | (x >> 1 & 1) << 1 | (y & 1) << 2 | (y >> 1 & 1) << 3 | (y >> 2 & 1) << 4 | (x >> 2 & 1) << 5 |
-           ((x >> 3 ^ y >> 3) & 1) << 6 | ((x >> 4 ^ y >> 4) & 1) << 7 | ((x >> 6 ^ y >> 5) & 1) << 8 | ((x >> 5 ^ y >> 6) & 1) << 9 |
-           (y >> 3 & 1) << 10 | (x >> 4 & 1) << 11 | (y >> 6 & 1) << 12 | (x >> 6 & 1) << 13 | (x >> 7 & 1) << 14 | (x >> 8 & 1) << 15;
-}
-constexpr u32 TILE = 512 * 128;
-
-static void present(const u32 *pixels, int y0, int y1) {
-    u32 *target = V.buffer[V.index];
-    for (int y = y0; y < y1; y += 8) {
-        u32 *d = target + (y / 128) * (128 * OUT_W);
-        const u32 yo = V.row[y % 128], *s = pixels + y * OUT_W;
-        for (int g = 0; g < OUT_W / 4; g++) {
-            const u32 *p = s + g * 4;
-            u32 *o = d + (V.column[g] ^ yo);
-            for (int k = 0; k < 8; k += 2, p += 2 * OUT_W, o += 8)
-                _mm256_stream_si256((__m256i *)o, _mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)p)), _mm_loadu_si128((const __m128i *)(p + OUT_W)), 1));
-        }
-    }
-    _mm_sfence();
-}
-
-static bool video_open() {
-    for (int x = 0; x < OUT_W; x += 4) V.column[x / 4] = (x / 512) * TILE + tile_offset(x % 512, 0);
-    for (int y = 0; y < 128; y++) V.row[y] = tile_offset(0, y);
-    if ((V.handle = CHECK(sceVideoOutOpen(0xff, 0, 0, nullptr))) < 0) return false;
-    const size_t size = 0x4000000;
-    intptr_t physical = 0;
-    void *memory = nullptr;
-    if (CHECK(sceKernelAllocateMainDirectMemory(size, 0x20000, 3, &physical)) < 0) return false;
-    if (CHECK(sceKernelMapDirectMemory(&memory, size, 0x33, 0, physical, 0x20000)) < 0) return false;
-    V.buffer[0] = (u32 *)memory;
-    V.buffer[1] = (u32 *)((u8 *)memory + size / 2);
-    if (CHECK(sceKernelCreateEqueue(&V.events, "flip queue")) < 0) return false;
-    if (CHECK(sceVideoOutAddFlipEvent(V.events, V.handle, nullptr)) < 0) return false;
-    CHECK(sceVideoOutSetFlipRate(V.handle, 0));
-    VideoAttribute attribute = {};
-    VideoBuffer buffers[2] = {{V.buffer[0], {}}, {V.buffer[1], {}}};
-    sceVideoOutSetBufferAttribute2(&attribute, 0x8000000022000000UL, 0, OUT_W, OUT_H, 0, 0, 0);
-    return CHECK(sceVideoOutRegisterBuffers2(V.handle, 0, 0, buffers, 2, &attribute, 0, nullptr)) >= 0;
-}
-static void video_flip() {
-    if (sceVideoOutSubmitFlip(V.handle, V.index, 1, V.frame++) < 0) { usleep(16000); return; }
-    u8 event[64];
-    int count = 0;
-    sceKernelWaitEqueue(V.events, event, 1, &count, nullptr);
-    V.index ^= 1;
-}
 
 // ---------------------------------------------------------------- controllers
 
@@ -239,6 +167,9 @@ static void pad_read(int slot) {
     bool use_right = rx * rx + ry * ry > lx * lx + ly * ly;
     s.sx = use_right ? rx : lx;
     s.sy = use_right ? ry : ly;
+    s.fingers = min<int>(now.fingers, 2);
+    s.tx = now.touch[0].x / 1920.f;
+    s.ty = now.touch[0].y / 1080.f;
     for (int i = 0; i < n; i++) {
         if (!d[i].connected || d[i].timestamp <= p.last) continue;
         float dt = p.last ? (d[i].timestamp - p.last) * 1e-6f : 0;
@@ -293,12 +224,17 @@ static void pad_write(int slot, const PadOutput &o) {
 
 static void *audio_thread(void *) {
     constexpr int N = 256;
-    int port = CHECK(sceAudioOutOpen(0xff, 0, 0, N, AUDIO_RATE, 1)); // main output, 16-bit stereo
+    int channels = AUDIO_CH, port = sceAudioOutOpen(0xff, 0, 0, N, AUDIO_RATE, 5); // main output, 7.1, float
+    if (port < 0) {
+        log_line("no 7.1 output (0x%08x), using stereo", (unsigned)port);
+        channels = 2;
+        port = CHECK(sceAudioOutOpen(0xff, 0, 0, N, AUDIO_RATE, 4));
+    } else log_line("7.1 sound output open");
     if (port < 0) return nullptr;
-    static int16_t buffer[2][N * 2];
+    static float buffer[2][N * AUDIO_CH];
     for (int i = 0;; i ^= 1) {
-        audio_mix(0, buffer[i], N);
-        sceAudioOutOutput(port, buffer[i]); // blocks until the previous block is consumed
+        audio_mix(buffer[i], N, channels);
+        if (sceAudioOutOutput(port, buffer[i]) < 0) usleep(5000); // else blocks until the previous block is consumed
     }
 }
 /** Each player's own shots and reloads also come out of their controller. */
@@ -312,9 +248,15 @@ static void *speaker_thread(void *arg) {
             user = now;
             port = user == -1 ? -1 : CHECK(sceAudioOutOpen(user, 4, 0, N, AUDIO_RATE, 0)); // pad speaker, 16-bit mono
         }
-        audio_mix(slot + 1, buffer[slot][i], N);
+        audio_speaker(slot, buffer[slot][i], N);
         if (port < 0 || sceAudioOutOutput(port, buffer[slot][i]) < 0) usleep(5000);
     }
+}
+bool thread_start(void *(*run)(void *), void *arg) {
+    pthread_t t;
+    if (pthread_create(&t, nullptr, run, arg)) { log_line("FAILED: thread"); return false; }
+    pthread_detach(t);
+    return true;
 }
 
 // ---------------------------------------------------------------- main
@@ -329,7 +271,9 @@ static bool host_running() { return true; }
 
 /** Picks where settings and the log live, and opens the log. */
 static void open_data() {
-#ifdef PS5_APP
+#ifdef HOST_TEST
+    g_log = fopen("coverline.log", "w");
+#else
     // An installed app can't write beside itself. ShadowMount maps /data into its sandbox.
     static const char *places[] = {"/data/coverline", "/temp0", "/download0"};
     mkdir(places[0], 0777);
@@ -337,67 +281,100 @@ static void open_data() {
         snprintf(g_data, sizeof g_data, "%s/", place);
         if ((g_log = fopen(data_path("coverline.log"), "w"))) return;
     }
-#else
-    g_log = fopen("coverline.log", "w"); // beside the game, unless a loader started us elsewhere
-    if (!g_log && (!chdir("/data/homebrew/Coverline") || !chdir("/data"))) g_log = fopen("coverline.log", "w");
 #endif
 }
-#ifdef PS5_APP
-extern "C" void ps5_fp_ieee() { _mm_setcsr(0x1f80); } // called by app_crt.cpp
+const char *asset_path(const char *name) {
+    static char path[2][256];
+    static int turn;
+    char *p = path[turn ^= 1];
+#ifdef HOST_TEST
+    const char *root = getenv("ASSETS");
+    snprintf(p, sizeof path[0], "%s/%s", root ? root : "build", name);
+#else
+    snprintf(p, sizeof path[0], "/app0/%s", name);
+#endif
+    return p;
+}
+
+/** An app that returns or calls exit() is reported as crashed: ask the system to close it. */
+[[noreturn]] static void leave() {
+#ifdef HOST_TEST
+    _exit(0);
+#else
+    if (g_log) fclose(g_log);
+    g_log = nullptr;
+    sceSystemServiceLoadExec("exit", nullptr);
+    for (;;) usleep(1000000);
+#endif
+}
+#ifndef HOST_TEST
+extern "C" {
+void catchReturnFromMain(int) { leave(); }
+// The graphics driver's debugging helpers import these, but no module gives them to an app.
+__attribute__((visibility("hidden"))) int __wrap_mkstemp(char *) { errno = ENOSYS; return -1; }
+__attribute__((visibility("hidden"))) ssize_t __wrap_readlink(const char *, char *, size_t) { errno = ENOSYS; return -1; }
+}
 #endif
 
 int main() {
-    sceSystemServiceHideSplashScreen();
     open_data();
     log_line("Coverline: Pier 9, version " VERSION);
-    if (!video_open()) { log_line("no video, giving up"); return 1; }
-
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
-    jobs_start(clamp((int)cores - 1, 2, 12)); // leave room for audio and the system
-    log_line("%ld logical cores, %d render threads", cores, jobs_threads());
-    render_init();
+    double t0 = clock_ms();
+#ifdef HOST_TEST
+    int w = getenv("W") ? atoi(getenv("W")) : 960, h = w * 9 / 16;
+#else
+    int w = 3840, h = 2160;
+#endif
+    if (!assets_open(asset_path("coverline.pak")) || !render_init(w, h, 0.6f)) { log_line("no picture, giving up"); leave(); }
     audio_init();
     int r = sceUserServiceInitialize(nullptr);
     if (r < 0 && r != (int)0x80960003) log_line("FAILED 0x%08x: sceUserServiceInitialize", (unsigned)r); // ...3: already initialised
     CHECK(scePadInit());
     pads_seat();
     game_init();
+    sceSystemServiceHideSplashScreen();
+    log_line("ready after %.1f s", (clock_ms() - t0) / 1000);
 
     CHECK(sceAudioOutInit());
     thread_start(audio_thread, nullptr);
     for (int i = 0; i < PLAYERS; i++) thread_start(speaker_thread, (void *)(intptr_t)i);
 
     double last = sys_seconds();
-    float slow = 0, sum = 0, worst = 0;
+    float slow = 0, quick = 0, sum = 0, gpu = 0, cpu = 0, worst = 0;
     for (int frame = 0; !game_wants_exit() && host_running(); frame++) {
         double now = sys_seconds();
-        float dt = clamp((float)(now - last), 0.001f, 0.05f);
+        float raw = (float)(now - last), dt = clamp(raw, 0.001f, 0.05f);
         last = now;
         if (frame % 60 == 0) pads_seat();
         PadState state[PLAYERS];
         PadOutput out[PLAYERS];
         for (int i = 0; i < PLAYERS; i++) { pad_read(i); state[i] = g_pad[i].state; }
         double begin = clock_ms();
-        game_frame(dt, state, out, present);
-        float took = (float)(clock_ms() - begin);
+        game_frame(dt, state, out);
+        cpu += (float)(clock_ms() - begin);
         for (int i = 0; i < PLAYERS; i++) pad_write(i, out[i]);
-        video_flip();
 
-        // Hold 60 fps: drop the 3D resolution a step if drawing keeps missing the frame.
-        slow = took > 14.5f ? slow + 1 : max(0.f, slow - 0.2f);
-        if (slow > 45 && render_quality() < 2) { render_quality(render_quality() + 1); slow = 0; log_line("3D resolution lowered to step %d", render_quality()); }
-        sum += took;
-        worst = max(worst, took);
+        // Hold 60 fps: change the 3D resolution a step when drawing keeps missing the
+        // frame, or has been far inside it for a long while.
+        float g = g_stats.gpu_ms;
+        slow = g > 15.2f ? slow + 1 : max(0.f, slow - 0.3f);
+        quick = g > 0 && g < 9.5f ? quick + 1 : 0;
+#ifndef HOST_TEST
+        float scale = render_scale();
+        if (slow > 40 && scale > 0.36f) { render_scale(scale - 0.08f); slow = 0; quick = -1800; }
+        else if (quick > 900 && scale < 0.75f) { render_scale(scale + 0.08f); quick = 0; }
+#endif
+        sum += raw * 1000;
+        gpu += g;
+        worst = max(worst, raw * 1000);
         if (frame % 600 == 599) {
-            log_line("frame %.1f ms average, %.1f worst (geometry %.1f, shadow %.1f, colour %.1f, resolve %.1f; %d triangles)", sum / 600, worst,
-                     g_stats.geometry_ms, g_stats.shadow_ms, g_stats.colour_ms, g_stats.post_ms, g_stats.tris);
-            sum = worst = 0;
+            const float *p = g_stats.pass_ms;
+            log_line("frame %.1f ms, worst %.1f; CPU %.1f, GPU %.1f (shadows %.1f, models %.1f, occlusion %.1f, light %.1f, sprites %.1f, upscale %.1f, bloom %.1f, finish %.1f); %d draws, %d triangles",
+                     sum / 600, worst, cpu / 600, gpu / 600, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], g_stats.draws, g_stats.tris);
+            sum = gpu = cpu = worst = 0;
         }
     }
     for (int i = 0; i < PLAYERS; i++) pad_write(i, PadOutput());
     log_line("bye");
-#ifndef HOST_TEST
-    sceSystemServiceLoadExec("exit", nullptr);
-#endif
-    return 0;
+    leave();
 }
